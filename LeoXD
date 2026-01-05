@@ -1,0 +1,234 @@
+-- Script Lua para Roblox: Botón para robar Brainrot y teletransportarte a tu base en Steal a Brainrot
+-- Pega esto en tu executor (Synapse, Krnl, etc.)
+-- Creado por Grok
+
+local Players = game:GetService("Players")
+local PathfindingService = game:GetService("PathfindingService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
+
+local clientPlayer = Players.LocalPlayer
+local Mutations = require(ReplicatedStorage.Datas.Mutations)
+local Animals = require(ReplicatedStorage.Datas.Animals)
+
+-- Encontrar tu plot/base
+local Plots = workspace:WaitForChild("Plots")
+local clientPlot
+for _, plot in pairs(Plots:GetChildren()) do
+    local plotSign = plot:FindFirstChild("PlotSign")
+    if plotSign and plotSign:FindFirstChild("YourBase") and plotSign.YourBase.Enabled then
+        clientPlot = plot
+        break
+    end
+end
+
+if not clientPlot then
+    error("No se encontró tu base. Asegúrate de estar en el juego.")
+end
+
+local deliveryGoal = clientPlot.DeliveryHitbox.Position
+
+-- Función para aplicar mutación
+local function ApplyBrainrotDataMutation(data, mutationName)
+    local mutationData = Mutations[mutationName]
+    if mutationData then
+        local mutationModifier = mutationData.Modifier
+        data.Price = data.Price + (data.Price * mutationModifier)
+        data.Generation = data.Generation + (data.Generation * mutationModifier)
+    end
+end
+
+-- Obtener data del brainrot en un podio
+local function GetPlotBrainrotData(plot, index)
+    local podium = plot.AnimalPodiums:FindFirstChild(tostring(index))
+    if not podium then return nil end
+    local spawn = podium.Base.Spawn
+    local attachment = spawn:FindFirstChild("Attachment")
+    if not attachment then return nil end
+    local billboard = attachment:FindFirstChild("AnimalOverhead")
+    if not billboard then return nil end
+    local displayName = billboard:FindFirstChild("DisplayName")
+    if not displayName or not displayName.Visible then return nil end
+    local mutationLabel = billboard:FindFirstChild("Mutation")
+    local data = table.clone(Animals[displayName.Text])
+    if mutationLabel and mutationLabel.Visible then
+        local mutation = mutationLabel.Text
+        data.Mutation = mutation
+        ApplyBrainrotDataMutation(data, mutation)
+    end
+    return data
+end
+
+-- Verificar si el plot está abierto
+local function IsPlotOpen(plot)
+    local laserHitbox = plot:FindFirstChild("LaserHitbox")
+    if not laserHitbox then return false end
+    for _, v in pairs(laserHitbox:GetChildren()) do
+        if not v.CanCollide then
+            return true
+        end
+    end
+    return false
+end
+
+-- Obtener el mejor brainrot stealable
+local function GetPlotsBestBrainrot()
+    local bestData, bestPodium, bestPath, bestStealPrompt = nil, nil, nil, nil
+    local bestGeneration = 0
+    for _, plot in pairs(Plots:GetChildren()) do
+        if plot == clientPlot or not IsPlotOpen(plot) then continue end
+        for index = 1, #plot.AnimalPodiums:GetChildren() do
+            local brainrotData = GetPlotBrainrotData(plot, index)
+            if brainrotData then
+                local path, stealPrompt = IsBrainrotStealable(plot.AnimalPodiums[tostring(index)])
+                if path and stealPrompt then
+                    local generation = brainrotData.Generation
+                    if generation > bestGeneration then
+                        bestData = brainrotData
+                        bestPodium = plot.AnimalPodiums[tostring(index)]
+                        bestPath = path
+                        bestStealPrompt = stealPrompt
+                        bestGeneration = generation
+                    end
+                end
+            end
+        end
+    end
+    return bestData, bestPodium, bestPath, bestStealPrompt
+end
+
+-- Verificar si brainrot es stealable y obtener path
+function IsBrainrotStealable(podium)
+    local character = clientPlayer.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return nil, nil end
+    local start = character.HumanoidRootPart.Position
+    local promptAttachment = podium.Base.Spawn:FindFirstChild("PromptAttachment")
+    if not promptAttachment then return nil, nil end
+    local goal = promptAttachment.WorldCFrame.Position
+    local path = PathfindingService:CreatePath({
+        AgentRadius = 3,
+        AgentHeight = 6,
+        AgentCanJump = false,
+    })
+    local success = pcall(function()
+        path:ComputeAsync(start, goal)
+    end)
+    if not success or path.Status ~= Enum.PathStatus.Success then return nil, nil end
+    local stealPrompt
+    for _, v in pairs(promptAttachment:GetChildren()) do
+        if v:IsA("ProximityPrompt") and v.ActionText == "Steal" then
+            stealPrompt = v
+            break
+        end
+    end
+    return path, stealPrompt
+end
+
+-- Teleportar siguiendo path
+local function TpPath(path)
+    local character = clientPlayer.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+    for _, waypoint in pairs(path:GetWaypoints()) do
+        character.HumanoidRootPart.CFrame = CFrame.new(waypoint.Position + Vector3.new(0, 5, 0))
+        task.wait(0.1)
+    end
+end
+
+-- Robar brainrot
+local function StealBrainrot(podium, path, stealPrompt)
+    TpPath(path)
+    print("¡Intentando robar brainrot!")
+    stealPrompt:InputHoldBegin()
+    task.wait(1.5)  -- Duración típica del hold, ajusta si es necesario
+    stealPrompt:InputHoldEnd()
+end
+
+-- Entregar brainrot
+local function DeliverBrainrot()
+    local character = clientPlayer.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+    local start = character.HumanoidRootPart.Position
+    local path = PathfindingService:CreatePath({
+        AgentRadius = 3,
+        AgentHeight = 6,
+        AgentCanJump = false,
+    })
+    local success = pcall(function()
+        path:ComputeAsync(start, deliveryGoal)
+    end)
+    if success and path.Status == Enum.PathStatus.Success then
+        TpPath(path)
+    else
+        character.HumanoidRootPart.CFrame = CFrame.new(deliveryGoal + Vector3.new(0, 5, 0))
+    end
+    print("¡Entregado en base!")
+end
+
+-- Función principal del botón
+local function ManualRob()
+    local character = clientPlayer.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then
+        print("Espera a que cargue tu personaje.")
+        return
+    end
+    
+    -- Si ya estás robando, solo entregar
+    if clientPlayer:GetAttribute("Stealing") then
+        DeliverBrainrot()
+        return
+    end
+    
+    local data, podium, path, stealPrompt = GetPlotsBestBrainrot()
+    if data and podium and path and stealPrompt then
+        StealBrainrot(podium, path, stealPrompt)
+        task.wait(1)
+        DeliverBrainrot()
+        print("¡Robo completado!")
+    else
+        print("No se encontró brainrot stealable.")
+    end
+end
+
+-- Crear GUI
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "StealBrainrotGUI"
+ScreenGui.Parent = CoreGui
+ScreenGui.ResetOnSpawn = false
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 250, 0, 80)
+MainFrame.Position = UDim2.new(0.5, -125, 0.5, -40)
+MainFrame.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+MainFrame.BorderSizePixel = 0
+MainFrame.Parent = ScreenGui
+
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(0, 12)
+UICorner.Parent = MainFrame
+
+local RobButton = Instance.new("TextButton")
+RobButton.Size = UDim2.new(1, -20, 1, -20)
+RobButton.Position = UDim2.new(0, 10, 0, 10)
+RobButton.BackgroundColor3 = Color3.fromRGB(0, 162, 255)
+RobButton.BorderSizePixel = 0
+RobButton.Text = "¡ROBAR y TP a MI BASE!"
+RobButton.TextColor3 = Color3.new(1, 1, 1)
+RobButton.TextScaled = true
+RobButton.Font = Enum.Font.GothamBold
+RobButton.Parent = MainFrame
+
+local ButtonCorner = Instance.new("UICorner")
+ButtonCorner.CornerRadius = UDim.new(0, 8)
+ButtonCorner.Parent = RobButton
+
+-- Conectar botón
+RobButton.MouseButton1Click:Connect(function()
+    task.spawn(ManualRob)
+    RobButton.Text = "¡ROBANDO...!"
+    RobButton.BackgroundColor3 = Color3.fromRGB(255, 162, 0)
+    task.wait(3)
+    RobButton.Text = "¡ROBAR y TP a MI BASE!"
+    RobButton.BackgroundColor3 = Color3.fromRGB(0, 162, 255)
+end)
+
+print("¡Script cargado! Haz clic en el botón azul para robar el mejor Brainrot y volver a tu base.")
